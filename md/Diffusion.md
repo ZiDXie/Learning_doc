@@ -389,3 +389,106 @@ $$
 由图中可以看出中间列随 *λ* 变化，姿态、肤色、发型、表情、背景平滑过渡。
 
 再对不同t步数对生成图片的影响可以看出，同一个框架下，通过选 *t* 就能在原图细节和信息连续调节。进一步说明中间潜变量编码了数据的某些属性（比如发色、肤色），且这些属性可连续插值。这证明扩散模型的潜空间有语义连续性，且同一模型通过选 *t* 和 *λ*，可做重建、多粒度插值、无条件生成。
+
+## DDIM
+
+DDIM 保留每个时间步的边缘分布：
+
+$$
+q_\sigma(x_t|x_0) = \mathcal{N}\left(\sqrt{\bar{\alpha}_t}x_0, (1 - \bar{\alpha}_t)I\right)
+$$
+
+因此，训练网络时使用的：
+
+$$
+x_t = \sqrt{\bar{\alpha}_t}x_0 + \sqrt{1 - \bar{\alpha}_t}\epsilon
+$$
+
+在 DDIM 中仍然成立。
+
+一下内容摘自知乎：https://zhuanlan.zhihu.com/p/666552214
+
+下面我们就来分析 DDIM 的原理，从一个假设出发，假设 $P(x_{t-1}|x_t, x_0)$ 满足如下正态分布k 和 m 是它们是预先定义好的系数（由噪声调度 α 和 σ 决定）。在 DDPM 中，这两个系数是固定的，为了满足马尔可夫链的无后效性。则
+
+$$
+P(x_{t-1}|x_t, x_0) \sim N(kx_0 + mx_t, \sigma^2)
+$$
+
+$$
+x_{t-1} = kx_0 + mx_t + \sigma\epsilon \quad \epsilon \sim N(0, 1)
+$$
+
+又因为加噪过程满足公式
+
+$$
+x_t = \sqrt{\bar{\alpha}_t}x_0 + \sqrt{1 - \bar{\alpha}_t}\epsilon \quad \epsilon \sim N(0, 1)
+$$
+
+进行代入和合并同类项
+
+$$
+x_{t-1} = kx_0 + m[\sqrt{\bar{\alpha}_t}x_0 + \sqrt{1 - \bar{\alpha}_t}\epsilon] + \sigma\epsilon
+$$
+
+$$
+x_{t-1} = (k + m\sqrt{\bar{\alpha}_t})x_0 + \epsilon' \quad \epsilon' \sim N(0, m^2(1 - \bar{\alpha}_t) + \sigma^2)
+$$
+
+同样地，
+
+$$
+x_{t-1} = \sqrt{\bar{\alpha}_{t-1}}x_0 + \sqrt{1 - \bar{\alpha}_{t-1}}\epsilon
+$$
+
+则满足对应系数相同
+
+$$
+k + m\sqrt{\bar{\alpha}_t} = \sqrt{\bar{\alpha}_{t-1}}
+$$
+
+$$
+m^2(1 - \bar{\alpha}_t) + \sigma^2 = 1 - \bar{\alpha}_{t-1}
+$$
+
+求得
+
+$$
+m = \frac{\sqrt{1 - \bar{\alpha}_{t-1} - \sigma^2}}{\sqrt{1 - \bar{\alpha}_t}}
+$$
+
+$$
+k = \sqrt{\bar{\alpha}_{t-1}} - \frac{\sqrt{1 - \bar{\alpha}_{t-1} - \sigma^2}}{\sqrt{1 - \bar{\alpha}_t}} \sqrt{\bar{\alpha}_t}
+$$
+
+则表达式为
+
+$$
+\begin{aligned}
+P(x_{t-1}|x_t, x_0) &\sim N\left( (\sqrt{\bar{\alpha}_{t-1}} - \frac{\sqrt{1 - \bar{\alpha}_{t-1} - \sigma^2}}{\sqrt{1 - \bar{\alpha}_t}} \sqrt{\bar{\alpha}_t})x_0 + (\frac{\sqrt{1 - \bar{\alpha}_{t-1} - \sigma^2}}{\sqrt{1 - \bar{\alpha}_t}})x_t, \sigma^2 \right) \\
+&\sim N\left( \sqrt{\bar{\alpha}_{t-1}} x_0 + \sqrt{1 - \bar{\alpha}_{t-1} - \sigma^2} \frac{x_t - \sqrt{\bar{\alpha}_t} x_0}{\sqrt{1 - \bar{\alpha}_t}}, \sigma^2 \right)
+\end{aligned}
+$$
+
+采用与反向去噪同样的原理，将上述公式的 $x_0$ 进行替换，这里采用 $\epsilon_t$ 是因为前文已经说明过采用的是模型 $model$ 预测的正态分布
+
+$$
+x_0 = \frac{x_t - \sqrt{1 - \bar{\alpha}_t}\epsilon_t}{\sqrt{\bar{\alpha}_t}}
+$$
+
+$$
+\epsilon_t = \frac{x_t - \sqrt{\bar{\alpha}_t}x_0}{\sqrt{1 - \bar{\alpha}_t}}
+$$
+
+最终得到结果，后面的 $\epsilon$ 采用的是随机采样 `torch.randn_like(x_t)`
+
+$$
+x_{t-1} = \sqrt{\bar{\alpha}_{t-1}} \left( \frac{x_t - \sqrt{1 - \bar{\alpha}_t}\epsilon_t}{\sqrt{\bar{\alpha}_t}} \right) + \sqrt{1 - \bar{\alpha}_{t-1} - \sigma^2}\epsilon_t + \sigma^2\epsilon
+$$
+
+由于全程推导并未使用 $\sigma^2$ 则其取值可以为 0。且全程推导没有用到马尔可夫的过程 $x_t = \sqrt{\alpha_t}x_{t-1} + \sqrt{1 - \alpha_t}\epsilon$ 可以认为不需要严格的由 $x_t$ 算到 $x_{t-1}$，令 $x_{prev}$ 替代 $x_{t-1}$，则公式变形为
+
+$$
+x_{prev} = \sqrt{\bar{\alpha}_{prev}} \left( \frac{x_t - \sqrt{1 - \bar{\alpha}_t}\epsilon_t}{\sqrt{\bar{\alpha}_t}} \right) + \sqrt{1 - \bar{\alpha}_{prev} - \sigma^2}\epsilon_t + \sigma^2\epsilon
+$$
+
+其中的 $x_t$ 和 $x_{prev}$ 可以相隔多个迭代步数。
